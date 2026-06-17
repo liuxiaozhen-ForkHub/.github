@@ -36,8 +36,8 @@ jobs:
 
           gh repo list "$ORG" \
             --limit 1000 \
-            --json name,isFork,parent \
-            --jq '.[] | select(.isFork == true)' \
+            --json name,isFork,parent,isArchived \
+            --jq '.[] | select(.isFork == true and .isArchived == false)' \
             > repos.json
 
           cat repos.json | jq -c '.' | while read repo; do
@@ -74,9 +74,14 @@ jobs:
 
             if git merge-base --is-ancestor HEAD upstream/$DEFAULT_BRANCH 2>/dev/null; then
               echo "Fast-forwarding..."
-              git merge --ff-only upstream/$DEFAULT_BRANCH
-
-              git push origin "$DEFAULT_BRANCH"
+              MERGE_OUTPUT=$(git merge --ff-only upstream/$DEFAULT_BRANCH 2>&1)
+              
+              if echo "$MERGE_OUTPUT" | grep -q "Already up to date"; then
+                echo "Already up to date, skipping push."
+              else
+                git push origin "$DEFAULT_BRANCH"
+                echo "Successfully pushed changes."
+              fi
             else
               echo "Cannot fast-forward, skipped."
             fi
@@ -85,37 +90,5 @@ jobs:
             rm -rf workdir
 
           done
-
-            rm -rf workdir
-
-            git clone \
-              "https://x-access-token:${GH_TOKEN}@github.com/${ORG}/${NAME}.git" \
-              workdir
-
-            cd workdir
-
-            DEFAULT_BRANCH=$(gh repo view "${ORG}/${NAME}" \
-              --json defaultBranchRef \
-              --jq '.defaultBranchRef.name')
-
-            git remote add upstream \
-              "https://github.com/${PARENT_OWNER}/${PARENT_REPO}.git"
-
-            git fetch origin
-            git fetch upstream
-
-            git checkout "$DEFAULT_BRANCH"
-
-            if git merge-base --is-ancestor HEAD upstream/$DEFAULT_BRANCH 2>/dev/null; then
-              echo "Fast-forwarding..."
-              git merge --ff-only upstream/$DEFAULT_BRANCH
-
-              git push origin "$DEFAULT_BRANCH"
-            else
-              echo "Cannot fast-forward, skipped."
-            fi
-
-            cd ..
-            rm -rf workdir
 
           done
