@@ -1,0 +1,173 @@
+name: ForkHub Sync
+
+on:
+  schedule:
+    - cron: '0 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Generate GitHub App Tokenname: ForkHub Sync
+
+on:
+  schedule:
+    - cron: '0 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Generate GitHub App Token
+        id: app-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: 4076864
+          private-key: ${{ secrets.APP_KEYS }}
+          owner: ${{ github.repository_owner }}
+
+      - name: Install GitHub CLI
+        run: |
+          gh --version
+
+      - name: Sync all forks
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          ORG: ${{ github.repository_owner }}
+        run: |
+          set -e
+
+          echo "Fetching repositories..."
+
+          gh repo list "$ORG" \
+            --limit 1000 \
+            --json name,isFork,parent \
+            --jq '.[] | select(.isFork == true)' \
+            > repos.json
+
+          cat repos.json | jq -c '.' | while read repo; do
+
+            NAME=$(echo "$repo" | jq -r '.name')
+            PARENT_OWNER=$(echo "$repo" | jq -r '.parent.owner.login')
+            PARENT_REPO=$(echo "$repo" | jq -r '.parent.name')
+
+            echo ""
+            echo "========================"
+            echo "Syncing $NAME"
+            echo "Upstream: $PARENT_OWNER/$PARENT_REPO"
+            echo "========================"
+
+            rm -rf workdir
+
+            git clone \
+              "https://x-access-token:${GH_TOKEN}@github.com/${ORG}/${NAME}.git" \
+              workdir
+
+            cd workdir
+
+            DEFAULT_BRANCH=$(gh repo view "${ORG}/${NAME}" \
+              --json defaultBranchRef \
+              --jq '.defaultBranchRef.name')
+
+            git remote add upstream \
+              "https://github.com/${PARENT_OWNER}/${PARENT_REPO}.git"
+
+            git fetch origin
+            git fetch upstream
+
+            git checkout "$DEFAULT_BRANCH"
+
+            if git merge-base --is-ancestor HEAD upstream/$DEFAULT_BRANCH 2>/dev/null; then
+              echo "Fast-forwarding..."
+              git merge --ff-only upstream/$DEFAULT_BRANCH
+
+              git push origin "$DEFAULT_BRANCH"
+            else
+              echo "Cannot fast-forward, skipped."
+            fi
+
+            cd ..
+            rm -rf workdir
+
+          done
+        id: app-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: 4076864
+          private-key: ${{ secrets.APP_KEYS }}
+          owner: ${{ github.repository_owner }}
+
+      - name: Install GitHub CLI
+        run: |
+          gh --version
+
+      - name: Sync all forks
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          ORG: ${{ github.repository_owner }}
+        run: |
+          set -e
+
+          echo "Fetching repositories..."
+
+          gh repo list "$ORG" \
+            --limit 1000 \
+            --json name,isFork,parent \
+            --jq '.[] | select(.isFork == true)' \
+            > repos.json
+
+          cat repos.json | jq -c '.' | while read repo; do
+
+            NAME=$(echo "$repo" | jq -r '.name')
+            PARENT_OWNER=$(echo "$repo" | jq -r '.parent.owner.login')
+            PARENT_REPO=$(echo "$repo" | jq -r '.parent.name')
+
+            echo ""
+            echo "========================"
+            echo "Syncing $NAME"
+            echo "Upstream: $PARENT_OWNER/$PARENT_REPO"
+            echo "========================"
+
+            rm -rf workdir
+
+            git clone \
+              "https://x-access-token:${GH_TOKEN}@github.com/${ORG}/${NAME}.git" \
+              workdir
+
+            cd workdir
+
+            DEFAULT_BRANCH=$(gh repo view "${ORG}/${NAME}" \
+              --json defaultBranchRef \
+              --jq '.defaultBranchRef.name')
+
+            git remote add upstream \
+              "https://github.com/${PARENT_OWNER}/${PARENT_REPO}.git"
+
+            git fetch origin
+            git fetch upstream
+
+            git checkout "$DEFAULT_BRANCH"
+
+            if git merge-base --is-ancestor HEAD upstream/$DEFAULT_BRANCH 2>/dev/null; then
+              echo "Fast-forwarding..."
+              git merge --ff-only upstream/$DEFAULT_BRANCH
+
+              git push origin "$DEFAULT_BRANCH"
+            else
+              echo "Cannot fast-forward, skipped."
+            fi
+
+            cd ..
+            rm -rf workdir
+
+          done
