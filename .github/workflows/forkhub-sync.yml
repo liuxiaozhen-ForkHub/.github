@@ -30,63 +30,89 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           ORG: ${{ github.repository_owner }}
         run: |
-          set -e
+          set -u
 
           echo "Fetching repositories..."
 
-          gh repo list "$ORG" \
-            --limit 1000 \
-            --json name,isFork,parent,isArchived \
-            --jq '.[] | select(.isFork == true and .isArchived == false)' \
-            > repos.json
+          UPDATED=0
+          SKIPPED=0
+          UP_TO_DATE=0
+          FAILED=0
 
-          cat repos.json | jq -c '.' | while read repo; do
+          gh api --paginate "/orgs/${ORG}/repos?per_page=100&type=all" \
+            --jq '.[] | [.name, .fork, .archived, .default_branch] | @tsv' \
+            > repos.tsv
 
-            NAME=$(echo "$repo" | jq -r '.name')
-            PARENT_OWNER=$(echo "$repo" | jq -r '.parent.owner.login')
-            PARENT_REPO=$(echo "$repo" | jq -r '.parent.name')
+          while IFS=$'\t' read -r NAME IS_FORK IS_ARCHIVED DEFAULT_BRANCH; do
+
+            if [ "$IS_FORK" != "true" ]; then
+              continue
+            fi
 
             echo ""
             echo "========================"
             echo "Syncing $NAME"
-            echo "Upstream: $PARENT_OWNER/$PARENT_REPO"
+            echo "Default branch: $DEFAULT_BRANCH"
             echo "========================"
 
-            rm -rf workdir
-
-            git clone \
-              "https://x-access-token:${GH_TOKEN}@github.com/${ORG}/${NAME}.git" \
-              workdir
-
-            cd workdir
-
-            DEFAULT_BRANCH=$(gh repo view "${ORG}/${NAME}" \
-              --json defaultBranchRef \
-              --jq '.defaultBranchRef.name')
-
-            git remote add upstream \
-              "https://github.com/${PARENT_OWNER}/${PARENT_REPO}.git"
-
-            git fetch origin
-            git fetch upstream
-
-            git checkout "$DEFAULT_BRANCH"
-
-            if git merge-base --is-ancestor HEAD upstream/$DEFAULT_BRANCH 2>/dev/null; then
-              echo "Fast-forwarding..."
-              MERGE_OUTPUT=$(git merge --ff-only upstream/$DEFAULT_BRANCH 2>&1)
-              
-              if echo "$MERGE_OUTPUT" | grep -q "Already up to date"; then
-                echo "Already up to date, skipping push."
-              else
-                git push origin "$DEFAULT_BRANCH"
-                echo "Successfully pushed changes."
-              fi
-            else
-              echo "Cannot fast-forward, skipped."
+            if [ "$IS_ARCHIVED" = "true" ]; then
+              echo "Status: skipped (archived)"
+              SKIPPED=$((SKIPPED + 1))
+              continue
             fi
 
-            cd ..
-            rm -rf workdir
+            REQUEST_BODY=$(jq -nc --arg branch "$DEFAULT_BRANCH" '{branch: $branch}')
+            RESPONSE_FILE=$(mktemp)
+            HTTP_STATUS=$(curl -sS \
+              -X POST \
+              -H "Accept: application/vnd.github+json" \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              -o "$RESPONSE_FILE" \
+              -w "%{http_code}" \
+              "https://api.github.com/repos/${ORG}/${NAME}/merge-upstream" \
+              -d "$REQUEST_BODY")
 
-          done
+            MESSAGE=$(jq -r '.message // ""' "$RESPONSE_FILE" 2>/dev/null || true)
+            MERGE_TYPE=$(jq -r '.merge_type // ""' "$RESPONSE_FILE" 2>/dev/null || true)
+
+            if [ "$HTTP_STATUS" -ge 200 ] && [ "$HTTP_STATUS" -lt 300 ]; then
+              if [ "$MERGE_TYPE" = "none" ] || echo "$MESSAGE" | grep -qi "not behind\|up to date"; then
+                echo "Status: already up to date"
+                UP_TO_DATE=$((UP_TO_DATE + 1))
+              else
+                echo "Status: updated"
+                UPDATED=$((UPDATED + 1))
+              fi
+            else
+              echo "Status: failed"
+              echo "HTTP status: $HTTP_STATUS"
+              echo "Response: $MESSAGE"
+              FAILED=$((FAILED + 1))
+            fi
+
+            rm -f "$RESPONSE_FILE"
+
+          done < repos.tsv
+
+          echo ""
+          echo "========================"
+          echo "Fork sync summary"
+          echo "========================"
+          echo "Updated: $UPDATED"
+          echo "Skipped: $SKIPPED"
+          echo "Already up to date: $UP_TO_DATE"
+          echo "Failed: $FAILED"
+
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            {
+              echo "## Fork sync summary"
+              echo ""
+              echo "| Status | Count |"
+              echo "| --- | ---: |"
+              echo "| Updated | $UPDATED |"
+              echo "| Skipped | $SKIPPED |"
+              echo "| Already up to date | $UP_TO_DATE |"
+              echo "| Failed | $FAILED |"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
