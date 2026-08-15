@@ -61,7 +61,13 @@ jobs:
               continue
             fi
 
-            REQUEST_BODY=$(jq -nc --arg branch "$DEFAULT_BRANCH" '{branch: $branch}')
+            SYNC_BRANCH="$DEFAULT_BRANCH"
+            if [ "$NAME" = "linux" ]; then
+              SYNC_BRANCH="master"
+              echo "Sync branch override: master"
+            fi
+
+            REQUEST_BODY=$(jq -nc --arg branch "$SYNC_BRANCH" '{branch: $branch}')
             RESPONSE_FILE=$(mktemp)
             HTTP_STATUS=$(curl -sS \
               -X POST \
